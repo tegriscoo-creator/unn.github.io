@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>毕设抽签选题系统 · Firebase版</title>
+  <!-- 引入 Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+  <style>
+    /* ... 保留你原有的所有 CSS ... */
+  </style>
+</head>
+<body>
+<div class="container" id="app"></div>
+<script>
+  // ==================== Firebase 配置 ====================
+  const firebaseConfig = {
+    apiKey: "你的apiKey",
+    authDomain: "你的项目.firebaseapp.com",
+    databaseURL: "https://你的项目.firebaseio.com",
+    projectId: "你的项目id",
+    storageBucket: "你的项目.appspot.com",
+    messagingSenderId: "你的senderId",
+    appId: "你的appId"
+  };
+
+  // 初始化 Firebase
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+
+  // ==================== 全局状态（不再使用 localStorage） ====================
+  const ADMIN_PASSWORD = 'admin123';   // 管理员密码（可根据需要修改）
+
+  let state = {
+    students: [],
+    topics: [],
+    drawResults: {},
+    selections: {},
+    availableNumbers: [],
+    currentSelectingNumber: 1,
+    phase: 'init',
+    currentUser: null,
+    error: null,
+    message: null,
+  };
+
+  // ==================== Firebase 读写操作 ====================
+  // 将当前状态写入数据库
+  function saveStateToFirebase() {
+    const dataToSave = {
+      students: state.students,
+      topics: state.topics,
+      drawResults: state.drawResults,
+      selections: state.selections,
+      availableNumbers: state.availableNumbers,
+      currentSelectingNumber: state.currentSelectingNumber,
+      phase: state.phase,
+    };
+    return db.ref('bisheState').set(dataToSave);
+  }
+
+  // 从数据库加载状态（仅在初始化时调用一次）
+  async function loadStateFromFirebase() {
+    const snapshot = await db.ref('bisheState').once('value');
+    if (snapshot.exists()) {
+      const data = snapshot.val();
+      state.students = data.students || [];
+      state.topics = data.topics || [];
+      state.drawResults = data.drawResults || {};
+      state.selections = data.selections || {};
+      state.availableNumbers = data.availableNumbers || [];
+      state.currentSelectingNumber = data.currentSelectingNumber || 1;
+      state.phase = data.phase || 'init';
+      return true;
+    }
+    return false;
+  }
+
+  // 监听数据库变化，实时更新本地状态（登录后需要监听）
+  function listenToFirebase() {
+    db.ref('bisheState').on('value', (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.val();
+        state.students = data.students || [];
+        state.topics = data.topics || [];
+        state.drawResults = data.drawResults || {};
+        state.selections = data.selections || {};
+        state.availableNumbers = data.availableNumbers || [];
+        state.currentSelectingNumber = data.currentSelectingNumber || 1;
+        state.phase = data.phase || 'init';
+        // 重新渲染界面
+        renderApp();
+      }
+    });
+  }
+
+  // 移除监听（退出时）
+  function stopListening() {
+    db.ref('bisheState').off();
+  }
+
+  // ==================== 逻辑函数（与之前相同，但保存时调用 saveStateToFirebase） ====================
+  function initSystem() {
+    const N = state.students.length;
+    let numbers = Array.from({length: N}, (_, i) => i+1);
+    shuffleArray(numbers);
+    state.availableNumbers = numbers;
+    state.drawResults = {};
+    state.selections = {};
+    state.currentSelectingNumber = 1;
+    state.phase = 'drawing';
+    saveStateToFirebase();
+  }
+
+  function shuffleArray(arr) {
+    for(let i=arr.length-1; i>0; i--) {
+      const j = Math.floor(Math.random() * (i+1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  function getAvailableTopics() {
+    const selectedIds = new Set(Object.values(state.selections).map(s => s.topic_id));
+    return state.topics.filter(t => !selectedIds.has(t.id));
+  }
+
+  function advanceSelectingNumber() {
+    while(state.currentSelectingNumber <= state.students.length) {
+      const studentId = Object.keys(state.drawResults).find(
+              sid => state.drawResults[sid] === state.currentSelectingNumber
+      );
+      if(studentId && !state.selections[studentId]) break;
+      state.currentSelectingNumber++;
+    }
+    if(state.currentSelectingNumber > state.students.length) state.phase = 'completed';
+    saveStateToFirebase();
+  }
+
+  function forceStartSelecting() {
+    if(state.phase !== 'drawing') return;
+    state.phase = 'selecting';
+    state.currentSelectingNumber = 1;
+    advanceSelectingNumber();
+    saveStateToFirebase();
+  }
+
+  // 其他辅助函数保持不变...（getStudentNameById, escapeHtml 等）
+
+  // ==================== 渲染函数（与之前基本相同） ====================
+  // 此处省略，请将你之前版本中的 renderApp、renderLoginPage、renderSelectPage 等完整移植过来
+  // 注意：所有按钮事件中，修改 state 后都要调用 saveStateToFirebase() 而不是 saveState()
+
+  // ==================== 事件绑定（修改保存方式） ====================
+  // 例如抽签按钮：
+  function bindDrawEvents() {
+    document.getElementById('btn-draw')?.addEventListener('click', ()=>{
+      if(!state.currentUser) return;
+      const sid = state.currentUser.student_id;
+      if(state.drawResults[sid]!==undefined) { alert('已抽签'); return; }
+      if(state.availableNumbers.length===0) { alert('签号已抽完'); return; }
+      const num = state.availableNumbers.pop();
+      state.drawResults[sid] = num;
+      saveStateToFirebase();   // 改这里
+      // ... 显示结果等
+    });
+  }
+
+  // 选题确认：
+  document.getElementById('btn-confirm-select')?.addEventListener('click', ()=>{
+    // ... 选题逻辑
+    state.selections[state.currentUser.student_id] = { topic_id: topic.id, topic_name: topic.title };
+    advanceSelectingNumber();
+    saveStateToFirebase();
+  });
+
+  // 管理操作同理，每次修改后都调用 saveStateToFirebase()
+
+  // ==================== 初始化流程 ====================
+  async function boot() {
+    const hasData = await loadStateFromFirebase();
+    if (!hasData) {
+      state.phase = 'init';
+    }
+    // 开始监听数据库变化（登录后也可以监听，这里全局监听）
+    listenToFirebase();
+    state.currentUser = null;
+    state.error = null;
+    state.message = null;
+    renderApp();
+  }
+
+  boot();
+
+  // 退出登录时仅清除 currentUser，不需要清除全局状态
+  window.addEventListener('beforeunload', () => {
+    stopListening();
+  });
+</script>
+</body>
+</html>
